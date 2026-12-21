@@ -23,4 +23,4 @@ Upload `dist-portal/` to a portal that Bridge supports; replace `playgama-bridge
 
 ## Playgama QA Tool
 
-`node qa-run.mjs "<link from the Playgama MCP get_local_game_qa_tool_link, mode agent>" all` serves nothing itself: run `python -m http.server 5503 --directory dist-portal` first. It plays Orbit inside the QA Tool and runs the rewarded success, failed-load and early-close scenarios.
+Serve the portal build (`npm run build:portal`, then `python -m http.server 5503 --directory dist-portal`), get a link from the Playgama MCP tool `get_local_game_qa_tool_link` with `mode: agent`, then run `node qa-run.mjs "<link>" <stage>`. Stages: `all` (rewarded success, failed load, early close), `interstitial`, `storage`, `pause`. The driver plays the game inside the QA Tool and answers each check from measured evidence.

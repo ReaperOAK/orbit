@@ -7,13 +7,14 @@ rmSync(out, { recursive: true, force: true });
 mkdirSync(out);
 for (const f of ['logic.js', 'platform.js']) cpSync(f, `${out}/${f}`);
 cpSync('node_modules/@playgama/bridge/dist/playgama-bridge.js', `${out}/playgama-bridge.js`);
-// Bridge fetches this at start. Rewarded ads only: banners and interstitials are off, the revive placement is the fallback.
-const config = { advertisement: { banner: { disable: true }, interstitial: { disable: true }, rewarded: { placementFallback: 'revive' } } };
+// Bridge fetches this at start. Banners are off. Interstitials stay on with the platform defaults (the Bridge sets the interval). Revive is the rewarded fallback placement.
+const config = { advertisement: { banner: { disable: true }, rewarded: { placementFallback: 'revive' } } };
 writeFileSync(`${out}/playgama-bridge-config.json`, JSON.stringify(config, null, 2) + '\n');
 
 const html = readFileSync('index.html', 'utf8');
-assert.ok(html.includes('<script type="module">'), 'module script tag not found');
-writeFileSync(`${out}/index.html`, html.replace('<script type="module">', '<script src="playgama-bridge.js"></script>\n<script type="module">'));
+assert.ok(html.includes('<meta charset="utf-8">'), 'charset meta not found');
+// The SDK must be the first script in <head>, loaded normally (not async).
+writeFileSync(`${out}/index.html`, html.replace('<meta charset="utf-8">', '<meta charset="utf-8">\n<script src="playgama-bridge.js"></script>'));
 
 const bytes = readdirSync(out).reduce((n, f) => n + statSync(`${out}/${f}`).size, 0);
 console.log(`dist-portal: ${(bytes / 1024).toFixed(0)} KB`);

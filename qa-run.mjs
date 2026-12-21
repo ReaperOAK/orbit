@@ -59,8 +59,7 @@ const closeAd = async () => {
 };
 
 const results = {};
-async function scenario(name) {
-  const groupId = 'ad:rewarded:' + name;
+async function scenario(name, groupId = 'ad:rewarded:' + name) {
   await qa('openItem', groupId);
   await page.waitForTimeout(2000);
   const ev = {};
@@ -71,11 +70,60 @@ async function scenario(name) {
     const step = id.slice(groupId.length + 1);
     const btns = st.buttons.map((b) => b.text);
     log(`[${name}] step=${step} phase=${st.execution.phase} buttons=${JSON.stringify(btns)}`);
-    if (step === 'call') {
+    if (step === 'call' && name === 'interstitial') {
+      await playToDeath();
+      await page.waitForTimeout(500);
+      await f.locator('#stage').click({ position: { x: 200, y: 600 } }); // retry break triggers the interstitial
+      await page.waitForTimeout(2500);
+    } else if (step === 'call') {
       await playToDeath();
       ev.before = { score: await scoreText(), revive: await f.locator('#revive').isVisible() };
       await f.locator('#revive').click();
       await page.waitForTimeout(1500);
+    } else if (name === 'storage' && step === 'write') {
+      await playToDeath();
+      if ((await f.locator('#mute').textContent()).trim() === 'Sound: on') await f.locator('#mute').click(); // settings change = meaningful save; ends 'off', the non-default value
+      ev.muteLabel = (await f.locator('#mute').textContent()).trim();
+      await page.waitForTimeout(2000); // let the Bridge write finish
+    } else if (name === 'storage' && step === 'confirm') {
+      ev.labelBeforeReload = (await f.locator('#mute').textContent()).trim();
+      const i = st.buttons.findIndex((b) => /reload/i.test(b.text));
+      log(`[${name}] pressing`, JSON.stringify(st.buttons[i]));
+      await qa('pressButton', id, i);
+      await page.waitForTimeout(4000);
+    } else if (name === 'storage' && step === 'restore') {
+      ev.labelAfterReload = (await f.locator('#mute').textContent()).trim();
+      const same = ev.labelAfterReload === ev.muteLabel && ev.muteLabel === 'Sound: off';
+      const i = st.buttons.findIndex((b) => (same ? /^(yes|restored)/i : /^(no|not)/i).test(b.text));
+      log(`[${name}] evidence`, JSON.stringify(ev), 'answer idx', i);
+      await qa('pressButton', id, i);
+    } else if (name === 'pause' && step === 'prepare') {
+      await f.locator('#stage').click({ position: { x: 200, y: 600 } }); // active gameplay, dots moving
+      await page.waitForTimeout(800);
+      const shots = [];
+      for (let i = 0; i < 3; i++) { shots.push(await f.locator('#stage').screenshot()); await page.waitForTimeout(250); }
+      ev.motionBeforePause = !shots[0].equals(shots[1]) || !shots[1].equals(shots[2]);
+      log(`[${name}] moving before pause:`, ev.motionBeforePause, 'buttons', JSON.stringify(btns));
+      if (btns.length) await qa('pressButton', id, 0);
+      await qa('waitForAction', 15000).catch((e) => log('waitForAction', e.message.split('\n')[0]));
+    } else if (name === 'pause' && step === 'signal') {
+      await qa('waitForAction', 15000).catch((e) => log('waitForAction', e.message.split('\n')[0]));
+    } else if (name === 'pause' && step === 'check') {
+      const shots = [];
+      for (let i = 0; i < 4; i++) { shots.push(await f.locator('#stage').screenshot()); await page.waitForTimeout(400); }
+      ev.frozenWhilePaused = shots.every((x) => x.equals(shots[0]));
+      const i = st.buttons.findIndex((b) => (ev.frozenWhilePaused ? /^(yes|paused|stopped)/i : /^(no|still)/i).test(b.text));
+      log(`[${name}] evidence`, JSON.stringify(ev), 'buttons', JSON.stringify(st.buttons.map((b) => b.text)), 'answer idx', i);
+      if (i >= 0) await qa('pressButton', id, i);
+    } else if (step === 'pause') {
+      // gameplay is paused if two frames taken while the ad is open are identical
+      const a = await f.locator('#stage').screenshot();
+      await page.waitForTimeout(1500);
+      const b2 = await f.locator('#stage').screenshot();
+      const same = a.equals(b2);
+      ev.pauseFramesIdentical = same;
+      log(`[${name}] frames identical while ad open:`, same);
+      await qa('pressButton', id, same ? 0 : 1);
     } else if (step === 'close') {
       ev.dialog = (await page.locator('body').innerText()).replace(/\s+/g, ' ').slice(0, 200);
       await closeAd();
@@ -83,6 +131,13 @@ async function scenario(name) {
     } else if (step === 'stability') {
       // a game action after the failed ad: tap to flip/retry must still work
       await f.locator('#stage').click({ position: { x: 200, y: 600 } });
+      // the retry break may play a simulated interstitial first: close it, then the round must start
+      const closeBtn = page.locator('button[aria-label="Close" i]').first();
+      for (let t = 0; t < 40; t++) {
+        if (await closeBtn.isVisible().catch(() => false)) { log(`[${name}] interstitial at retry, closing`); await closeAd(); break; }
+        if (!(await dead())) break;
+        await page.waitForTimeout(100);
+      }
       await page.waitForTimeout(800);
       const running = !(await dead());
       ev.afterFailure = { inputWorks: running };
@@ -104,6 +159,27 @@ async function scenario(name) {
   log(`[${name}] final state`, JSON.stringify(await state()).slice(0, 220));
 }
 
+if (stage === 'pause') {
+  await scenario('pause', 'systemEvents:pause');
+  log('errors', errors); await browser.close(); process.exit(0);
+}
+if (stage === 'storage') {
+  await qa('answerQuestion', 'storage:exists', 0);
+  await playToDeath();
+  await page.waitForTimeout(1500);
+  const saved = await f.locator('body').evaluate(async () => { const d = await window.bridge.storage.get(['orbit']); return Array.isArray(d) ? d[0] : d?.orbit; });
+  log('bridge storage holds:', JSON.stringify(saved));
+  const o = typeof saved === 'string' ? JSON.parse(saved) : saved;
+  if (o?.daily > 0) await qa('answerQuestion', 'storage:implemented', 0).catch((e) => log('storage:implemented already recorded by QA Tool:', e.message.split('\n')[0]));
+  log('avail after implemented', JSON.stringify((await qa('getState')).availableItemIds.filter((x) => x.startsWith('storage'))));
+  await scenario('storage', 'storage:save');
+  log('errors', errors); await browser.close(); process.exit(0);
+}
+if (stage === 'interstitial') {
+  await qa('answerQuestion', 'ad:interstitial:implemented', 0);
+  await scenario('interstitial', 'ad:interstitial:success');
+  log('errors', errors); await browser.close(); process.exit(0);
+}
 await qa('answerQuestion', 'ad:rewarded:implemented', 0);
 for (const name of stage === 'all' ? ['success', 'error', 'noreward'] : [stage]) {
   await scenario(name);

@@ -30,6 +30,7 @@ button.on{background:#4df;color:#0b0d17;font-weight:700}
     <div class="row" id="modes">
       <button id="m-daily" class="on"></button>
       <button id="m-free">Free play</button>
+      <button id="mute"></button>
     </div>
     <div class="row" id="after" hidden>
       <button id="revive" hidden>Revive (watch ad)</button>
@@ -43,12 +44,17 @@ button.on{background:#4df;color:#0b0d17;font-weight:700}
 import { W, H, CX, CY, R, PR, OR, createGame, hashStr, dateKey } from './logic.js';
 import { platform } from './platform.js';
 
+// Bridge first, then saved data, then the game (platform rule: nothing loads before the SDK is ready).
+await platform.init;
+const save = await platform.load(); // { free, day, daily, muted }
+
 const $ = (id) => document.getElementById(id);
 const stage = $('stage'), cv = $('c'), ctx = cv.getContext('2d');
 const today = dateKey();
 $('m-daily').textContent = 'Daily ' + today;
 
 let mode = 'daily', game = null, state = 'menu', deadAt = 0, shake = 0;
+let paused = false, platAudio = true; // set by the platform during ads and tab switches
 let trail = [], parts = [], acc = 0, last = performance.now();
 
 // --- sizing (keeps 9:16 logical canvas, crisp on HiDPI)
@@ -62,14 +68,23 @@ function resize() {
 addEventListener('resize', resize); resize();
 
 // --- storage
-const bestKey = () => 'orbit.best.' + (mode === 'daily' ? today : 'free');
-const getBest = () => +localStorage.getItem(bestKey()) || 0;
+const getBest = () => (mode === 'daily' ? (save.day === today ? save.daily : 0) : save.free) || 0;
+function setBest(score) {
+  if (score <= getBest()) return;
+  if (mode === 'daily') { save.day = today; save.daily = score; } else save.free = score;
+  platform.save(save);
+}
 function showBest() { $('best').textContent = 'Best: ' + getBest(); }
 showBest();
+const showMute = () => { $('mute').textContent = save.muted ? 'Sound: off' : 'Sound: on'; };
+showMute();
+$('mute').onclick = () => { save.muted = !save.muted; showMute(); platform.save(save); };
+platform.watch((s) => { if ('audio' in s) platAudio = s.audio; if ('paused' in s) paused = s.paused; });
 
 // --- audio (tiny, pitch-randomized so repeats do not fatigue)
 let ac;
 function beep(f, dur = 0.06, type = 'square', vol = 0.05) {
+  if (save.muted || !platAudio) return;
   try {
     ac ||= new AudioContext();
     const o = ac.createOscillator(), g = ac.createGain();
@@ -96,7 +111,7 @@ function die() {
   state = 'dead'; deadAt = performance.now(); shake = 14;
   const [x, y] = ppos(); burst(x, y, '#f45', 36); beep(110, 0.35, 'sawtooth', 0.08);
   const best = Math.max(getBest(), game.score);
-  localStorage.setItem(bestKey(), best);
+  setBest(game.score);
   $('title').hidden = true; $('big').hidden = false; $('big').textContent = game.score;
   $('sub').textContent = game.near + ' near misses' + (game.score >= best ? ' - new best!' : '');
   $('modes').hidden = false; $('after').hidden = false; $('hint').textContent = 'Tap to retry';
@@ -104,6 +119,7 @@ function die() {
   showBest(); $('ui').hidden = false; platform.gameplay(false);
 }
 $('revive').onclick = async () => {
+  if (state !== 'dead') return;
   $('revive').disabled = true;
   const earned = await platform.showRewarded('revive');
   $('revive').disabled = false;
@@ -116,7 +132,10 @@ function press(e) {
   if (e.target.closest('button')) return;
   if (state === 'menu') start();
   else if (state === 'play') game.flip();
-  else if (state === 'dead' && performance.now() - deadAt > 300) start(); // delay avoids accidental restart
+  else if (state === 'dead' && performance.now() - deadAt > 300) { // delay avoids accidental restart
+    state = 'ad'; // blocks input until the break is over
+    platform.interstitial().then(start);
+  }
 }
 stage.addEventListener('pointerdown', press);
 addEventListener('keydown', (e) => { if (e.code === 'Space') { e.preventDefault(); press({ target: document.body }); } });
@@ -133,7 +152,7 @@ $('share').onclick = async () => {
 // --- loop (fixed 120Hz sim step so daily runs behave the same on every device)
 function frame(now) {
   const dt = Math.min((now - last) / 1000, 0.1); last = now;
-  if (state === 'play') {
+  if (state === 'play' && !paused) {
     acc += dt;
     while (acc >= 1 / 120 && !game.dead) { game.step(1 / 120); acc -= 1 / 120; }
     for (const ev of game.events.splice(0)) {
@@ -169,7 +188,8 @@ function draw(t) {
   for (const p of parts) { ctx.globalAlpha = Math.max(p.life, 0); ctx.fillStyle = p.color; ctx.fillRect(p.x, p.y, 3, 3); }
   ctx.globalAlpha = 1; ctx.restore();
 }
-requestAnimationFrame(frame);
+platform.progress(100);
+requestAnimationFrame((now) => { frame(now); platform.ready(); }); // game_ready once the first frame is drawn
 </script>
 </body>
 </html>

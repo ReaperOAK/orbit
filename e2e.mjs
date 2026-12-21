@@ -20,19 +20,29 @@ function serve(root) {
   return new Promise((r) => srv.listen(0, '127.0.0.1', () => r({ srv, url: `http://127.0.0.1:${srv.address().port}/` })));
 }
 
-const FAKE_BRIDGE = () => { // stands in for a portal that supports rewarded ads
-  const L = {}; window.__msgs = [];
+const FAKE_BRIDGE = () => { // stands in for a portal that supports rewarded ads, interstitials, storage, pause and audio events
+  const L = {}; const store = {}; window.__msgs = []; window.__ints = 0;
+  const emit = (e, ...a) => (L[e] || []).slice().forEach((f) => f(...a));
+  window.__emit = emit;
   window.bridge = {
     initialize: () => Promise.resolve(),
+    setGameLoadingProgress: (p) => { window.__progress = p; },
     PLATFORM_MESSAGE: { GAME_READY: 'game_ready', GAMEPLAY_STARTED: 'gameplay_started', GAMEPLAY_STOPPED: 'gameplay_stopped' },
     REWARDED_STATE: { OPENED: 'opened', REWARDED: 'rewarded', CLOSED: 'closed', FAILED: 'failed' },
-    EVENT_NAME: { REWARDED_STATE_CHANGED: 'rs' },
-    platform: { sendMessage: (m) => { window.__msgs.push(m); return Promise.resolve(); } },
+    EVENT_NAME: { REWARDED_STATE_CHANGED: 'rs', INTERSTITIAL_STATE_CHANGED: 'is', PAUSE_STATE_CHANGED: 'pause', AUDIO_STATE_CHANGED: 'audio' },
+    storage: { get: (k) => Promise.resolve(k.map((x) => store[x] ?? null)), set: (k, v) => { k.forEach((x, i) => { store[x] = v[i]; }); return Promise.resolve(); } },
+    platform: {
+      isAudioEnabled: true,
+      sendMessage: (m) => { window.__msgs.push(m); return Promise.resolve(); },
+      on: (e, f) => (L[e] ??= []).push(f),
+    },
     advertisement: {
       isRewardedSupported: true,
+      isInterstitialSupported: true,
       on: (e, f) => (L[e] ??= []).push(f),
       off: (e, f) => { L[e] = (L[e] || []).filter((x) => x !== f); },
-      showRewarded: () => setTimeout(() => { for (const st of ['opened', 'rewarded', 'closed']) (L.rs || []).slice().forEach((f) => f(st)); }, 50),
+      showRewarded: () => setTimeout(() => { for (const st of ['opened', 'rewarded', 'closed']) emit('rs', st); }, 50),
+      showInterstitial: () => { window.__ints++; setTimeout(() => { emit('is', 'opened'); emit('is', 'closed'); }, 50); },
     },
   };
 };
@@ -85,6 +95,23 @@ async function playOnce(browser, url, mode) {
     }
   } else assert.equal(await page.locator('#revive').isVisible(), false);
 
+  // game_ready was sent, and best score goes through Bridge storage only (never localStorage) when a bridge exists
+  if (mode !== 'web') {
+    const msgs = await page.evaluate(() => window.__msgs);
+    assert.ok(msgs.includes('game_ready'), 'game_ready sent: ' + msgs);
+    const saved = await page.evaluate(async () => { const d = await window.bridge.storage.get(['orbit']); return Array.isArray(d) ? d[0] : d?.orbit; });
+    const obj = typeof saved === 'string' ? JSON.parse(saved) : saved;
+    assert.ok(obj && obj.daily > 0, 'best score saved through Bridge storage: ' + JSON.stringify(saved));
+    // the fake bridge keeps data in memory, so anything in localStorage was written by the game itself (the real Bridge's mock platform uses localStorage as its own backend)
+    if (mode === 'fake') assert.equal(await page.evaluate(() => localStorage.getItem('orbit')), null, 'game must not touch localStorage when a bridge exists');
+  } else assert.ok(await page.evaluate(() => JSON.parse(localStorage.getItem('orbit')).daily > 0), 'web build saves the best score');
+  // mute button toggles and the label follows
+  assert.equal((await page.locator('#mute').textContent()).trim(), 'Sound: on');
+  await page.locator('#mute').click();
+  assert.equal((await page.locator('#mute').textContent()).trim(), 'Sound: off');
+  await page.locator('#mute').click();
+  assert.equal((await page.locator('#mute').textContent()).trim(), 'Sound: on');
+
   await page.locator('#share').click();
   const RE = /^Orbit .* - \d+ \(\d+ near misses\)/;
   if (mode === 'web') assert.match((await page.evaluate(() => window.__shared)).text, RE, 'native share received the score text');
@@ -94,12 +121,31 @@ async function playOnce(browser, url, mode) {
   }
 
   await page.waitForTimeout(400);
-  await stage.click({ position: { x: 200, y: 600 } });          // retry
+  await stage.click({ position: { x: 200, y: 600 } });          // retry (an interstitial plays first when the platform supports it)
   await page.waitForSelector('#ui', { state: 'hidden' });
+  if (mode === 'fake') assert.equal(await page.evaluate(() => window.__ints), 1, 'interstitial shown once at the retry break');
   await page.screenshot({ path: `e2e-${mode}.png` });
   await ctx.close();
   assert.deepEqual(errors, [], 'console errors: ' + errors.join(' | '));
   return score;
+}
+
+// A platform pause (ad, tab switch) must freeze the run: an idle run dies by 10.1 s, so it must survive 11 s of pause.
+async function pauseCheck(browser, url) {
+  const ctx = await browser.newContext({ viewport: { width: 420, height: 760 } });
+  const page = await ctx.newPage();
+  await page.addInitScript(FAKE_BRIDGE);
+  await page.goto(url, { waitUntil: 'load' });
+  await page.waitForTimeout(500);
+  await page.locator('#stage').click({ position: { x: 200, y: 600 } });
+  await page.waitForSelector('#ui', { state: 'hidden' });
+  await page.evaluate(() => window.__emit('pause', true));
+  await page.waitForTimeout(11_000);
+  assert.equal(await page.locator('#big').isVisible(), false, 'run must not progress while paused');
+  await page.evaluate(() => window.__emit('pause', false));
+  await page.waitForSelector('#big:visible', { timeout: 20_000 }); // resumes and ends
+  await ctx.close();
+  console.log('pause ok');
 }
 
 const live = process.argv[2];
@@ -111,6 +157,7 @@ try {
     for (const [mode, root] of [['web', '.'], ['portal', 'dist-portal'], ['fake', '.']]) {
       const { srv, url } = await serve(root);
       console.log(mode, 'score', await playOnce(browser, url, mode));
+      if (mode === 'fake') await pauseCheck(browser, url);
       srv.close();
     }
   }
