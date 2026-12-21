@@ -33,7 +33,7 @@ const start = Date.parse('2026-12-21T00:00:00Z');
 const dates = Array.from({ length: 21 }, (_, i) => dateKey(new Date(start + i * 18 * 864e5)));
 const fails = dates.filter((d) => botPlay(hashStr(d), 61).t < 60);
 console.log(`bot: ${dates.length - fails.length}/${dates.length} daily seeds survived 60 s`, fails.length ? 'fails: ' + fails.join(' ') : '');
-assert.ok(fails.length <= 1, 'bot survives 60 s on at least 95% of sampled daily seeds');
+assert.equal(fails.length, 0, 'bot survives 60 s on every sampled daily seed');
 
 // revive: once per run, clears the danger zone, grants a grace period
 const g = createGame(7);

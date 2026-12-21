@@ -1,0 +1,21 @@
+# Orbit
+
+One-tap daily arcade for the browser. A dot orbits a ring; tap, click or press space to reverse direction and dodge the red orbs.
+Daily mode uses the same obstacle pattern for everyone (seed = UTC date). No login, no dependencies at runtime.
+
+Live: https://reaperoak.github.io/orbit/
+
+## Run
+    python -m http.server        # ES modules need http://, not file://
+
+## Test
+    npm i
+    npm test                     # rules, difficulty curve, lookahead bot on 21 daily seeds, revive
+    npm run build:portal         # dist-portal/ = game + Playgama Bridge SDK (about 416 KB)
+    npm run e2e                  # headless Edge: web build, portal build, fake rewarded-ad bridge
+    node e2e.mjs <url>           # same round-trip against a live URL
+
+## Portal build
+`platform.js` calls Playgama Bridge when `window.bridge` exists (gameplay_started / gameplay_stopped on each round, one rewarded
+"revive" per run when the platform supports rewarded ads). On the plain web build it does nothing.
+Upload `dist-portal/` to a portal that Bridge supports; replace `playgama-bridge-config.json` with the config from the Bridge config editor.
