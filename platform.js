@@ -40,6 +40,10 @@ export const platform = {
       b.platform.on(E.PAUSE_STATE_CHANGED, (v) => cb({ paused: !!v }));
     });
   },
+  // Touch controls follow the Bridge device type, not the screen width (rules 1.4.7, 1.5.4).
+  get touch() { return b?.device?.type ? b.device.type !== 'desktop' : matchMedia('(pointer: coarse)').matches; },
+  // The platform may start the game muted (rule 3.3.4).
+  get audioEnabled() { return b?.platform?.isAudioEnabled !== false; },
   get canRewarded() { return !!b && b.advertisement.isRewardedSupported; },
   // Resolves true only if the player earned the reward.
   showRewarded(placement = 'revive') {

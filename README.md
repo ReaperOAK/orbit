@@ -24,3 +24,7 @@ Upload `dist-portal/` to a portal that Bridge supports; replace `playgama-bridge
 ## Playgama QA Tool
 
 Serve the portal build (`npm run build:portal`, then `python -m http.server 5503 --directory dist-portal`), get a link from the Playgama MCP tool `get_local_game_qa_tool_link` with `mode: agent`, then run `node qa-run.mjs "<link>" <stage>`. Stages: `all` (rewarded success, failed load, early close), `interstitial`, `storage`, `pause`. The driver plays the game inside the QA Tool and answers each check from measured evidence.
+
+## Audio
+
+`audio/*.mp3` (music loop, flip, near miss, crash, revive, click) are rendered offline by `python tools/make-audio.py` (needs numpy and ffmpeg). The game decodes them with Web Audio; mute, platform audio state, ads and a hidden tab all suspend the audio context.

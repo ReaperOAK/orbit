@@ -7,7 +7,7 @@ import { extname, join, normalize } from 'node:path';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json' };
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.mp3': 'audio/mpeg' };
 
 function serve(root) {
   const srv = http.createServer(async (req, res) => {
@@ -58,7 +58,8 @@ async function playOnce(browser, url, mode) {
   const errors = [];
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push(String(e)));
-  page.on('response', (r) => { if (r.status() >= 400) console.log('  http', r.status(), r.url()); });
+  const audioOk = new Set();
+  page.on('response', (r) => { if (r.status() >= 400) console.log('  http', r.status(), r.url()); else if (/\/audio\/\w+\.mp3$/.test(r.url())) audioOk.add(r.url().split('/').pop()); });
 
   await page.goto(url, { waitUntil: 'load' });
   const hasBridge = await page.evaluate(() => {
@@ -71,12 +72,15 @@ async function playOnce(browser, url, mode) {
 
   if (mode === 'portal') await page.evaluate(() => Object.defineProperty(window.bridge.advertisement, 'isRewardedSupported', { get: () => true, configurable: true }));
   const stage = page.locator('#stage');
-  await stage.click({ position: { x: 200, y: 600 } });          // start
+  await stage.click({ position: { x: 200, y: 330 } });          // start
   await page.waitForSelector('#ui', { state: 'hidden' });
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: `e2e-coach-${mode}.png` });
   await page.keyboard.press('Space');                           // flip
   await page.waitForSelector('#big:visible', { timeout: 40_000 }); // dies within seconds
   const score = Number(await page.locator('#big').textContent());
   assert.ok(score > 0, 'score shown on death');
+  await page.screenshot({ path: `e2e-dead-${mode}.png` });
 
   if (mode !== 'web') {
     const msgs = await page.evaluate(() => window.__msgs);
@@ -105,6 +109,7 @@ async function playOnce(browser, url, mode) {
     // the fake bridge keeps data in memory, so anything in localStorage was written by the game itself (the real Bridge's mock platform uses localStorage as its own backend)
     if (mode === 'fake') assert.equal(await page.evaluate(() => localStorage.getItem('orbit')), null, 'game must not touch localStorage when a bridge exists');
   } else assert.ok(await page.evaluate(() => JSON.parse(localStorage.getItem('orbit')).daily > 0), 'web build saves the best score');
+  assert.equal(JSON.parse(mode === 'web' ? await page.evaluate(() => localStorage.getItem('orbit')) : await page.evaluate(async () => { const d = await window.bridge.storage.get(['orbit']); const v = Array.isArray(d) ? d[0] : d?.orbit; return typeof v === 'string' ? v : JSON.stringify(v); })).tut, true, 'tutorial flag saved after the first run');
   // mute button toggles and the label follows
   assert.equal((await page.locator('#mute').textContent()).trim(), 'Sound: on');
   await page.locator('#mute').click();
@@ -121,9 +126,10 @@ async function playOnce(browser, url, mode) {
   }
 
   await page.waitForTimeout(400);
-  await stage.click({ position: { x: 200, y: 600 } });          // retry (an interstitial plays first when the platform supports it)
+  await stage.click({ position: { x: 200, y: 330 } });          // retry (an interstitial plays first when the platform supports it)
   await page.waitForSelector('#ui', { state: 'hidden' });
   if (mode === 'fake') assert.equal(await page.evaluate(() => window.__ints), 1, 'interstitial shown once at the retry break');
+  assert.equal(audioOk.size, 6, 'all six audio files load: ' + [...audioOk]);
   await page.screenshot({ path: `e2e-${mode}.png` });
   await ctx.close();
   assert.deepEqual(errors, [], 'console errors: ' + errors.join(' | '));
@@ -137,7 +143,7 @@ async function pauseCheck(browser, url) {
   await page.addInitScript(FAKE_BRIDGE);
   await page.goto(url, { waitUntil: 'load' });
   await page.waitForTimeout(500);
-  await page.locator('#stage').click({ position: { x: 200, y: 600 } });
+  await page.locator('#stage').click({ position: { x: 200, y: 330 } });
   await page.waitForSelector('#ui', { state: 'hidden' });
   await page.evaluate(() => window.__emit('pause', true));
   await page.waitForTimeout(11_000);
@@ -146,6 +152,28 @@ async function pauseCheck(browser, url) {
   await page.waitForSelector('#big:visible', { timeout: 20_000 }); // resumes and ends
   await ctx.close();
   console.log('pause ok');
+}
+
+// Layout at awkward sizes (rules 1.6.1-1.6.8): canvas fills the window, no page scroll, menu inside the viewport.
+async function layoutCheck(browser, url) {
+  for (const [w, h] of [[700, 700], [320, 480], [900, 500], [412, 915]]) {
+    const ctx = await browser.newContext({ viewport: { width: w, height: h } });
+    const page = await ctx.newPage();
+    await page.goto(url, { waitUntil: 'load' });
+    await page.waitForTimeout(400);
+    const m = await page.evaluate(() => {
+      const c = document.querySelector('canvas').getBoundingClientRect(), ui = document.querySelector('#ui');
+      const kids = [...ui.children].filter((e) => !e.hidden).map((e) => e.getBoundingClientRect());
+      return { cw: c.width, ch: c.height, sx: document.documentElement.scrollWidth - innerWidth, sy: document.documentElement.scrollHeight - innerHeight,
+        top: Math.min(...kids.map((r) => r.top)), bottom: Math.max(...kids.map((r) => r.bottom)), left: Math.min(...kids.map((r) => r.left)), right: Math.max(...kids.map((r) => r.right)) };
+    });
+    assert.ok(Math.abs(m.cw - w) < 1 && Math.abs(m.ch - h) < 1, `canvas fills ${w}x${h}: ` + JSON.stringify(m));
+    assert.ok(m.sx <= 0 && m.sy <= 0, `no page scroll at ${w}x${h}`);
+    assert.ok(m.top >= 0 && m.bottom <= h && m.left >= 0 && m.right <= w, `menu inside ${w}x${h}: ` + JSON.stringify(m));
+    await page.screenshot({ path: `e2e-layout-${w}x${h}.png` });
+    await ctx.close();
+  }
+  console.log('layout ok');
 }
 
 const live = process.argv[2];
@@ -158,6 +186,7 @@ try {
       const { srv, url } = await serve(root);
       console.log(mode, 'score', await playOnce(browser, url, mode));
       if (mode === 'fake') await pauseCheck(browser, url);
+      if (mode === 'web') await layoutCheck(browser, url);
       srv.close();
     }
   }
