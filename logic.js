@@ -21,7 +21,7 @@ export function hashStr(s) {
 // Difficulty curve (exported so the test bot can look ahead with the same numbers).
 export const omega = (t) => Math.min(2.4 + 0.05 * t, 4.4);      // player angular speed, rad/s
 export const speed = (t) => 45 + Math.min(t * 8, 170);          // obstacle inward speed, px/s (slow start = readable intro)
-export const interval = (t) => Math.max(0.35, 1.0 - 0.08 * Math.min(t, 5.6) - 0.005 * Math.max(0, t - 20)); // seconds between spawns: quick ramp, then a slow squeeze
+export const interval = (t) => Math.max(0.35, 1.0 - 0.08 * Math.min(t, 7) - 0.005 * Math.max(0, t - 20)); // seconds between spawns: quick ramp, then a slow squeeze
 export const SPAWN_R = 330;
 export const INVULN = 1.0;                                       // seconds of safety after a revive
 
@@ -31,7 +31,7 @@ export const hits = (theta, a, r) => dist2(theta, a, r) < (PR + OR) ** 2;
 
 export function createGame(seed) {
   const rng = mulberry32(seed);
-  const g = { t: 0, theta: -Math.PI / 2, dir: 1, obs: [], near: 0, score: 0, dead: false, revived: false, inv: 0, events: [], next: 1.2, lastA: 0 };
+  const g = { t: 0, theta: -Math.PI / 2, dir: 1, obs: [], near: 0, score: 0, dead: false, revived: false, inv: 0, events: [], next: 1.4, lastA: 0 };
 
   g.flip = () => { if (!g.dead) { g.dir = -g.dir; g.events.push('flip'); } };
 

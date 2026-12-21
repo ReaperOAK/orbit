@@ -25,8 +25,8 @@ const idle = Array.from({ length: 300 }, (_, i) => idlePlay(i + 1).t);
 const median = pct(idle, 0.5), inRange = idle.filter((t) => t >= 5 && t <= 15).length / idle.length;
 console.log(`idle: median ${median.toFixed(1)}s, p5 ${pct(idle, 0.05).toFixed(1)}s, p95 ${pct(idle, 0.95).toFixed(1)}s, ${(inRange * 100).toFixed(0)}% in 5-15s`);
 assert.ok(median >= 5 && median <= 15, 'median idle death in 5-15 s');
-assert.ok(inRange >= 0.88, 'at least 88% of idle runs die in 5-15 s');
-assert.ok(pct(idle, 0.05) >= 4.9 && pct(idle, 0.95) <= 15, 'idle deaths are neither instant nor endless');
+assert.ok(inRange >= 0.96, 'at least 96% of idle runs die in 5-15 s');
+assert.ok(pct(idle, 0.05) >= 5 && pct(idle, 0.95) <= 15, 'idle deaths are neither instant nor endless');
 
 // beatable: a lookahead bot survives 60 s on daily seeds (a date every 6 days over a year; `node year.mjs` checks all 365)
 const start = Date.parse('2026-12-21T00:00:00Z');
