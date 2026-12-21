@@ -5,7 +5,8 @@
   "scripts": {
     "test": "node test.mjs",
     "build:portal": "node build-portal.mjs",
-    "e2e": "node e2e.mjs"
+    "e2e": "node e2e.mjs",
+    "test:year": "node year.mjs"
   },
   "devDependencies": {
     "@playgama/bridge": "^2.5.3",

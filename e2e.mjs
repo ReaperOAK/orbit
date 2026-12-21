@@ -41,7 +41,9 @@ const FAKE_BRIDGE = () => { // stands in for a portal that supports rewarded ads
 async function playOnce(browser, url, mode) {
   const ctx = await browser.newContext({ viewport: { width: 420, height: 760 }, permissions: ['clipboard-read', 'clipboard-write'] });
   const page = await ctx.newPage();
-  await page.addInitScript(() => { navigator.share = undefined; }); // force the clipboard path so it is testable headless
+  // web mode exercises the native-share path with a stub; other modes force the clipboard fallback
+  if (mode === 'web') await page.addInitScript(() => { navigator.share = async (d) => { window.__shared = d; }; });
+  else await page.addInitScript(() => { navigator.share = undefined; });
   if (mode === 'fake') await page.addInitScript(FAKE_BRIDGE);
   const errors = [];
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
@@ -57,6 +59,7 @@ async function playOnce(browser, url, mode) {
   assert.equal(hasBridge, mode !== 'web', `bridge presence for mode ${mode}`);
   await page.waitForTimeout(500); // let Bridge initialize
 
+  if (mode === 'portal') await page.evaluate(() => Object.defineProperty(window.bridge.advertisement, 'isRewardedSupported', { get: () => true, configurable: true }));
   const stage = page.locator('#stage');
   await stage.click({ position: { x: 200, y: 600 } });          // start
   await page.waitForSelector('#ui', { state: 'hidden' });
@@ -69,8 +72,12 @@ async function playOnce(browser, url, mode) {
     const msgs = await page.evaluate(() => window.__msgs);
     assert.ok(msgs.includes('gameplay_started') && msgs.includes('gameplay_stopped'), 'gameplay events sent: ' + msgs);
     const canRevive = await page.locator('#revive').isVisible();
-    assert.equal(canRevive, mode === 'fake', 'revive button only when the platform supports rewarded ads');
-    if (canRevive) {
+    assert.ok(canRevive, 'revive button shown when rewarded ads are reported as supported');
+    if (mode === 'portal') { // real SDK on a platform without ads answers FAILED: no revive, button disappears, game stays over
+      await page.locator('#revive').click();
+      await page.waitForSelector('#revive', { state: 'hidden', timeout: 10_000 });
+      assert.equal(await page.locator('#big').isVisible(), true, 'still on the game-over screen');
+    } else {
       await page.locator('#revive').click();
       await page.waitForSelector('#ui', { state: 'hidden', timeout: 10_000 }); // run resumed
       await page.waitForSelector('#big:visible', { timeout: 40_000 });         // dies again
@@ -79,9 +86,12 @@ async function playOnce(browser, url, mode) {
   } else assert.equal(await page.locator('#revive').isVisible(), false);
 
   await page.locator('#share').click();
-  assert.equal((await page.locator('#share').textContent()).trim(), 'Copied!');
-  const clip = await page.evaluate(() => navigator.clipboard.readText());
-  assert.match(clip, /^Orbit .* - \d+ \(\d+ near misses\)/);
+  const RE = /^Orbit .* - \d+ \(\d+ near misses\)/;
+  if (mode === 'web') assert.match((await page.evaluate(() => window.__shared)).text, RE, 'native share received the score text');
+  else {
+    assert.equal((await page.locator('#share').textContent()).trim(), 'Copied!');
+    assert.match(await page.evaluate(() => navigator.clipboard.readText()), RE);
+  }
 
   await page.waitForTimeout(400);
   await stage.click({ position: { x: 200, y: 600 } });          // retry

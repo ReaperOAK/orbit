@@ -10,9 +10,10 @@ Live: https://reaperoak.github.io/orbit/
 
 ## Test
     npm i
-    npm test                     # rules, difficulty curve, lookahead bot on 21 daily seeds, revive
+    npm test                     # ~80 s: rules, idle-difficulty spread, lookahead bot on 61 daily seeds, revive
+    npm run test:year            # slow: the bot on all 365 upcoming daily seeds
     npm run build:portal         # dist-portal/ = game + Playgama Bridge SDK (about 416 KB)
-    npm run e2e                  # headless Edge: web build, portal build, fake rewarded-ad bridge
+    npm run e2e                  # headless Edge: web build (native share stub), portal build (real Bridge SDK), fake rewarded-ad bridge
     node e2e.mjs <url>           # same round-trip against a live URL
 
 ## Portal build

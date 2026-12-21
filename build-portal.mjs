@@ -7,7 +7,9 @@ rmSync(out, { recursive: true, force: true });
 mkdirSync(out);
 for (const f of ['logic.js', 'platform.js']) cpSync(f, `${out}/${f}`);
 cpSync('node_modules/@playgama/bridge/dist/playgama-bridge.js', `${out}/playgama-bridge.js`);
-writeFileSync(`${out}/playgama-bridge-config.json`, '{}\n'); // Bridge fetches this; defaults are fine until ads are configured
+// Bridge fetches this at start. Rewarded ads only: banners and interstitials are off, the revive placement is the fallback.
+const config = { advertisement: { banner: { disable: true }, interstitial: { disable: true }, rewarded: { placementFallback: 'revive' } } };
+writeFileSync(`${out}/playgama-bridge-config.json`, JSON.stringify(config, null, 2) + '\n');
 
 const html = readFileSync('index.html', 'utf8');
 assert.ok(html.includes('<script type="module">'), 'module script tag not found');

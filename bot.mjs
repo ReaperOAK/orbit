@@ -1,19 +1,39 @@
-// Test-only bot: looks ahead and flips to avoid obstacles. Used to prove the game is beatable.
-import { createGame, hits, omega } from './logic.js';
+// Test-only bot: exact lookahead over the player's reachable states (flip or keep every 50 ms).
+// Used to prove the game is beatable. Obstacles move independently of the player, so this is a reachability search.
+import { createGame, R, PR, OR, omega } from './logic.js';
 
-const DT = 1 / 120, LOOK = 2.0, STEP = 1 / 60;
-const TIMES = [0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.3, 1.6];
-// plans: no flip, one flip, or two flips (list of flip times)
-const PLANS = [[], ...TIMES.map((a) => [a]), ...TIMES.flatMap((a, i) => TIMES.slice(i + 1).map((b) => [a, b]))];
+const DT = 1 / 120, STEP = 0.05, SUB = 6, LOOK = 1.3, QUANT = 0.03, TAU = 2 * Math.PI;
+const REACH = PR + OR;
 
-// Time until first hit for one plan (flip at the listed seconds). Infinity = safe for the horizon.
-function survival(g, plan) {
-  let theta = g.theta, dir = g.dir, k = 0;
-  const obs = g.obs.map((o) => ({ a: o.a, r: o.r, v: o.v }));
-  for (let s = 0; s < LOOK; s += STEP) {
-    while (k < plan.length && s >= plan[k]) { dir = -dir; k++; }
-    theta += dir * omega(g.t + s) * STEP;
-    for (const o of obs) { o.r -= o.v * STEP; if (hits(theta, o.a, o.r)) return s; }
+// Seconds the player can survive (up to LOOK) if the first action is `flip` (true) or keep (false).
+function survival(g, flip) {
+  const steps = Math.round(LOOK / STEP), dt = STEP / SUB;
+  // Obstacles inside the ring's danger band at each sub-step.
+  const danger = [];
+  for (let m = 1; m <= steps * SUB; m++) {
+    const list = [];
+    for (const o of g.obs) { const r = o.r - o.v * m * dt; if (r > R - REACH - 2 && r < R + REACH + 2) list.push([o.a, r]); }
+    danger.push(list);
+  }
+  const key = (th, d) => Math.round((((th % TAU) + TAU) % TAU) / QUANT) * 2 + (d > 0 ? 1 : 0);
+  let states = new Map([[0, [g.theta, flip ? -g.dir : g.dir]]]);
+  for (let k = 0; k < steps; k++) {
+    const next = new Map();
+    for (const [th0, d0] of states.values()) {
+      for (const d of k === 0 ? [d0] : [d0, -d0]) {
+        let th = th0, ok = true;
+        for (let j = 0; j < SUB && ok; j++) {
+          const m = k * SUB + j;
+          th += d * omega(g.t + (m + 1) * dt) * dt;
+          for (const [a, r] of danger[m]) {
+            if (R * R + r * r - 2 * R * r * Math.cos(th - a) < REACH * REACH) { ok = false; break; }
+          }
+        }
+        if (ok) next.set(key(th, d), [th, d]);
+      }
+    }
+    if (!next.size) return k * STEP;
+    states = next;
   }
   return Infinity;
 }
@@ -23,14 +43,13 @@ export function botPlay(seed, maxT = 90) {
   let tick = 0;
   while (!g.dead && g.t < maxT) {
     if (tick++ % 6 === 0) { // decide 20 times/s
-      let best = null, bestS = -1;
-      for (const p of PLANS) { const s = survival(g, p); if (s > bestS) { bestS = s; best = p; } }
-      if (best[0] === 0) g.flip(); // later flips are re-planned on later ticks
+      if (survival(g, true) > survival(g, false)) g.flip(); // ties keep direction
     }
     g.step(DT);
   }
   return g;
 }
+
 export const idlePlay = (seed, maxT = 120) => {
   const g = createGame(seed);
   while (!g.dead && g.t < maxT) g.step(DT);
