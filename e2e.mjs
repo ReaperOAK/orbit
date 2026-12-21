@@ -89,7 +89,7 @@ async function playOnce(browser, url, mode) {
   const RE = /^Orbit .* - \d+ \(\d+ near misses\)/;
   if (mode === 'web') assert.match((await page.evaluate(() => window.__shared)).text, RE, 'native share received the score text');
   else {
-    assert.equal((await page.locator('#share').textContent()).trim(), 'Copied!');
+    await page.waitForFunction(() => document.querySelector('#share').textContent.trim() === 'Copied!', null, { timeout: 5000 });
     assert.match(await page.evaluate(() => navigator.clipboard.readText()), RE);
   }
 

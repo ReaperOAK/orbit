@@ -20,3 +20,7 @@ Live: https://reaperoak.github.io/orbit/
 `platform.js` calls Playgama Bridge when `window.bridge` exists (gameplay_started / gameplay_stopped on each round, one rewarded
 "revive" per run when the platform supports rewarded ads). On the plain web build it does nothing.
 Upload `dist-portal/` to a portal that Bridge supports; replace `playgama-bridge-config.json` with the config from the Bridge config editor.
+
+## Playgama QA Tool
+
+`node qa-run.mjs "<link from the Playgama MCP get_local_game_qa_tool_link, mode agent>" all` serves nothing itself: run `python -m http.server 5503 --directory dist-portal` first. It plays Orbit inside the QA Tool and runs the rewarded success, failed-load and early-close scenarios.
