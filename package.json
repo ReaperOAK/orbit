@@ -1,0 +1,14 @@
+{
+  "name": "orbit",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node test.mjs",
+    "build:portal": "node build-portal.mjs",
+    "e2e": "node e2e.mjs"
+  },
+  "devDependencies": {
+    "@playgama/bridge": "^2.5.3",
+    "playwright-core": "^1"
+  }
+}

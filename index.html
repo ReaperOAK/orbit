@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Orbit - one-tap daily arcade</title>
+<link rel="icon" href="data:,">
+<style>
+html,body{margin:0;height:100%;background:#0b0d17;color:#fff;font-family:system-ui,sans-serif;overflow:hidden;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+body{display:flex;align-items:center;justify-content:center}
+#stage{position:relative}
+canvas{display:block;width:100%;height:100%}
+#ui{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center}
+[hidden]{display:none!important}
+h1{margin:0;font-size:44px;letter-spacing:.25em;text-shadow:0 0 18px #4df}
+p{margin:0;opacity:.8}
+.row{display:flex;gap:8px}
+button{font:inherit;color:#fff;background:#1a1f38;border:1px solid #4df;border-radius:8px;padding:10px 16px;cursor:pointer}
+button.on{background:#4df;color:#0b0d17;font-weight:700}
+#big{font-size:56px;font-weight:800}
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="c"></canvas>
+  <div id="ui">
+    <h1 id="title">ORBIT</h1>
+    <div id="big" hidden></div>
+    <p id="sub">Tap to reverse direction. Dodge everything.</p>
+    <div class="row" id="modes">
+      <button id="m-daily" class="on"></button>
+      <button id="m-free">Free play</button>
+    </div>
+    <div class="row" id="after" hidden>
+      <button id="revive" hidden>Revive (watch ad)</button>
+      <button id="share">Share score</button>
+    </div>
+    <p id="best"></p>
+    <p id="hint">Tap anywhere to play</p>
+  </div>
+</div>
+<script type="module">
+import { W, H, CX, CY, R, PR, OR, createGame, hashStr, dateKey } from './logic.js';
+import { platform } from './platform.js';
+
+const $ = (id) => document.getElementById(id);
+const stage = $('stage'), cv = $('c'), ctx = cv.getContext('2d');
+const today = dateKey();
+$('m-daily').textContent = 'Daily ' + today;
+
+let mode = 'daily', game = null, state = 'menu', deadAt = 0, shake = 0;
+let trail = [], parts = [], acc = 0, last = performance.now();
+
+// --- sizing (keeps 9:16 logical canvas, crisp on HiDPI)
+function resize() {
+  const s = Math.min(innerWidth / W, innerHeight / H);
+  stage.style.width = W * s + 'px'; stage.style.height = H * s + 'px';
+  const d = devicePixelRatio || 1;
+  cv.width = W * s * d; cv.height = H * s * d;
+  ctx.setTransform(s * d, 0, 0, s * d, 0, 0);
+}
+addEventListener('resize', resize); resize();
+
+// --- storage
+const bestKey = () => 'orbit.best.' + (mode === 'daily' ? today : 'free');
+const getBest = () => +localStorage.getItem(bestKey()) || 0;
+function showBest() { $('best').textContent = 'Best: ' + getBest(); }
+showBest();
+
+// --- audio (tiny, pitch-randomized so repeats do not fatigue)
+let ac;
+function beep(f, dur = 0.06, type = 'square', vol = 0.05) {
+  try {
+    ac ||= new AudioContext();
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = type; o.frequency.value = f * (0.95 + Math.random() * 0.1);
+    g.gain.setValueAtTime(vol, ac.currentTime); g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + dur);
+    o.connect(g).connect(ac.destination); o.start(); o.stop(ac.currentTime + dur);
+  } catch {}
+}
+
+// --- state transitions
+function start() {
+  const seed = mode === 'daily' ? hashStr(today) : (Math.random() * 2 ** 32) >>> 0;
+  game = createGame(seed); state = 'play'; acc = 0; trail = []; parts = []; shake = 0;
+  $('ui').hidden = true; platform.gameplay(true);
+}
+function burst(x, y, color, n) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * 6.283, v = 40 + Math.random() * 160;
+    parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 0.5 + Math.random() * 0.4, color });
+  }
+}
+const ppos = () => [CX + R * Math.cos(game.theta), CY + R * Math.sin(game.theta)];
+function die() {
+  state = 'dead'; deadAt = performance.now(); shake = 14;
+  const [x, y] = ppos(); burst(x, y, '#f45', 36); beep(110, 0.35, 'sawtooth', 0.08);
+  const best = Math.max(getBest(), game.score);
+  localStorage.setItem(bestKey(), best);
+  $('title').hidden = true; $('big').hidden = false; $('big').textContent = game.score;
+  $('sub').textContent = game.near + ' near misses' + (game.score >= best ? ' - new best!' : '');
+  $('modes').hidden = false; $('after').hidden = false; $('hint').textContent = 'Tap to retry';
+  $('revive').hidden = !(platform.canRewarded && !game.revived);
+  showBest(); $('ui').hidden = false; platform.gameplay(false);
+}
+$('revive').onclick = async () => {
+  $('revive').disabled = true;
+  const earned = await platform.showRewarded('revive');
+  $('revive').disabled = false;
+  if (earned && game.revive()) { state = 'play'; acc = 0; last = performance.now(); $('ui').hidden = true; platform.gameplay(true); }
+  else $('revive').hidden = true; // ad failed or skipped: no retry
+};
+
+// --- input
+function press(e) {
+  if (e.target.closest('button')) return;
+  if (state === 'menu') start();
+  else if (state === 'play') game.flip();
+  else if (state === 'dead' && performance.now() - deadAt > 300) start(); // delay avoids accidental restart
+}
+stage.addEventListener('pointerdown', press);
+addEventListener('keydown', (e) => { if (e.code === 'Space') { e.preventDefault(); press({ target: document.body }); } });
+function setMode(m) {
+  mode = m; $('m-daily').classList.toggle('on', m === 'daily'); $('m-free').classList.toggle('on', m === 'free'); showBest();
+}
+$('m-daily').onclick = () => setMode('daily');
+$('m-free').onclick = () => setMode('free');
+$('share').onclick = async () => {
+  const text = `Orbit ${mode === 'daily' ? today : '(free)'} - ${game.score} (${game.near} near misses)\n${location.href}`;
+  try { if (navigator.share) await navigator.share({ text }); else { await navigator.clipboard.writeText(text); $('share').textContent = 'Copied!'; } } catch {}
+};
+
+// --- loop (fixed 120Hz sim step so daily runs behave the same on every device)
+function frame(now) {
+  const dt = Math.min((now - last) / 1000, 0.1); last = now;
+  if (state === 'play') {
+    acc += dt;
+    while (acc >= 1 / 120 && !game.dead) { game.step(1 / 120); acc -= 1 / 120; }
+    for (const ev of game.events.splice(0)) {
+      const [x, y] = ppos();
+      if (ev === 'flip') beep(440, 0.04);
+      if (ev === 'revive') beep(660, 0.15, 'triangle', 0.08);
+      if (ev === 'near') { beep(880, 0.08, 'triangle', 0.08); burst(x, y, '#4df', 10); }
+    }
+    trail.push(ppos()); if (trail.length > 14) trail.shift();
+    if (game.dead) die();
+  }
+  for (const p of parts) { p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt; }
+  parts = parts.filter((p) => p.life > 0);
+  shake *= 0.9;
+  draw(now / 1000);
+  requestAnimationFrame(frame);
+}
+
+function draw(t) {
+  ctx.save();
+  ctx.fillStyle = '#0b0d17'; ctx.fillRect(0, 0, W, H);
+  ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
+  ctx.lineWidth = 2; ctx.strokeStyle = '#243'; ctx.beginPath(); ctx.arc(CX, CY, R, 0, 6.283); ctx.stroke();
+  ctx.strokeStyle = '#4df5'; ctx.beginPath(); ctx.arc(CX, CY, R, 0, 6.283); ctx.stroke();
+  if (game && state !== 'menu') {
+    for (const o of game.obs) { ctx.fillStyle = '#f45'; ctx.beginPath(); ctx.arc(CX + o.r * Math.cos(o.a), CY + o.r * Math.sin(o.a), OR, 0, 6.283); ctx.fill(); }
+    trail.forEach(([x, y], i) => { ctx.fillStyle = `rgba(68,221,255,${i / trail.length * 0.4})`; ctx.beginPath(); ctx.arc(x, y, PR * i / trail.length, 0, 6.283); ctx.fill(); });
+    if (!game.dead) { const [x, y] = ppos(); ctx.fillStyle = '#fff'; ctx.shadowColor = '#4df'; ctx.shadowBlur = 14; ctx.beginPath(); ctx.arc(x, y, PR, 0, 6.283); ctx.fill(); ctx.shadowBlur = 0; }
+    if (state === 'play') { ctx.fillStyle = '#fff'; ctx.font = '700 40px system-ui'; ctx.textAlign = 'center'; ctx.fillText(game.score, CX, 70); }
+  } else {
+    const a = t * 1.6; ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(CX + R * Math.cos(a), CY + R * Math.sin(a), PR, 0, 6.283); ctx.fill();
+  }
+  for (const p of parts) { ctx.globalAlpha = Math.max(p.life, 0); ctx.fillStyle = p.color; ctx.fillRect(p.x, p.y, 3, 3); }
+  ctx.globalAlpha = 1; ctx.restore();
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
