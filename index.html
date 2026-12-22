@@ -202,8 +202,9 @@ $('share').onclick = async () => {
 };
 
 // --- loop (fixed 120Hz sim step so daily runs behave the same on every device)
+let vt = 0; // visual clock: stops while the platform pauses the game (an ad is open), so the whole frame is still
 function frame(now) {
-  const dt = Math.min((now - last) / 1000, 0.1); last = now;
+  const dt = paused ? 0 : Math.min((now - last) / 1000, 0.1); last = now; vt += dt;
   if (state === 'play' && !paused) {
     acc += dt;
     while (acc >= 1 / 120 && !game.dead) { game.step(1 / 120); acc -= 1 / 120; }
@@ -218,8 +219,8 @@ function frame(now) {
   }
   for (const p of parts) { p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt; }
   parts = parts.filter((p) => p.life > 0);
-  shake *= 0.9;
-  draw(now / 1000);
+  shake = shake < 0.05 ? 0 : shake * (paused ? 1 : 0.9);
+  draw(vt);
   requestAnimationFrame(frame);
 }
 
@@ -255,7 +256,7 @@ function draw(t) {
   drawBackdrop(t);
   ctx.setTransform(S * DPR, 0, 0, S * DPR, (VW - W * S) / 2 * DPR, (VH - H * S) / 2 * DPR);
   ctx.save();
-  ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
+  if (shake && !paused) ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
   // the star at the centre, and the orbit track with slow tick marks
   const pulse = 1 + 0.06 * Math.sin(t * 2.4);
   const sun = ctx.createRadialGradient(CX, CY, 2, CX, CY, 46 * pulse);

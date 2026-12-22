@@ -146,7 +146,10 @@ async function pauseCheck(browser, url) {
   await page.locator('#stage').click({ position: { x: 200, y: 330 } });
   await page.waitForSelector('#ui', { state: 'hidden' });
   await page.evaluate(() => window.__emit('pause', true));
-  await page.waitForTimeout(11_000);
+  await page.waitForTimeout(600);
+  const f1 = await page.locator('#stage').screenshot(); await page.waitForTimeout(900); const f2 = await page.locator('#stage').screenshot();
+  assert.ok(f1.equals(f2), 'every pixel of the frame is still while the platform pauses the game');
+  await page.waitForTimeout(10_000);
   assert.equal(await page.locator('#big').isVisible(), false, 'run must not progress while paused');
   await page.evaluate(() => window.__emit('pause', false));
   await page.waitForSelector('#big:visible', { timeout: 20_000 }); // resumes and ends

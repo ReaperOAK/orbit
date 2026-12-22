@@ -39,7 +39,9 @@ log('state1', JSON.stringify(await state()));
 const html = await frame().locator('body').innerText().catch((e) => 'ERR ' + e.message);
 log('frame text:', JSON.stringify(html).slice(0, 400));
 
-if (stage === 'probe') { log('errors', errors); await browser.close(); process.exit(0); }
+if (stage === 'probe') {
+  const flat = (ts, d = 0) => ts.flatMap((t) => [`${' '.repeat(d)}${t.id} [${t.status}] ${t.text ?? ''} ${t.buttons ? JSON.stringify(t.buttons.map((b) => b.text)) : ''}${t.note ? ' NOTE: ' + t.note : ''}`, ...(t.tests ? flat(t.tests, d + 2) : [])]);
+  log('TESTS\n' + flat(await qa('getTests')).join('\n')); log('errors', errors); await browser.close(); process.exit(0); }
 
 
 const f = frame();
@@ -47,7 +49,7 @@ const scoreText = async () => (await f.locator('#big').textContent().catch(() =>
 const dead = () => f.locator('#big').isVisible().catch(() => false);
 const playToDeath = async () => {
   if (await dead()) return;
-  await f.locator('#stage').click({ position: { x: 200, y: 600 } });
+  await f.locator('#stage').click({ position: { x: 200, y: 330 } });
   await f.locator('#big').waitFor({ state: 'visible', timeout: 45000 });
   await page.waitForTimeout(600);
 };
@@ -73,7 +75,7 @@ async function scenario(name, groupId = 'ad:rewarded:' + name) {
     if (step === 'call' && name === 'interstitial') {
       await playToDeath();
       await page.waitForTimeout(500);
-      await f.locator('#stage').click({ position: { x: 200, y: 600 } }); // retry break triggers the interstitial
+      await f.locator('#stage').click({ position: { x: 200, y: 330 } }); // retry break triggers the interstitial
       await page.waitForTimeout(2500);
     } else if (step === 'call') {
       await playToDeath();
@@ -98,7 +100,7 @@ async function scenario(name, groupId = 'ad:rewarded:' + name) {
       log(`[${name}] evidence`, JSON.stringify(ev), 'answer idx', i);
       await qa('pressButton', id, i);
     } else if (name === 'pause' && step === 'prepare') {
-      await f.locator('#stage').click({ position: { x: 200, y: 600 } }); // active gameplay, dots moving
+      await f.locator('#stage').click({ position: { x: 200, y: 330 } }); // active gameplay, dots moving
       await page.waitForTimeout(800);
       const shots = [];
       for (let i = 0; i < 3; i++) { shots.push(await f.locator('#stage').screenshot()); await page.waitForTimeout(250); }
@@ -130,7 +132,7 @@ async function scenario(name, groupId = 'ad:rewarded:' + name) {
       await qa('waitForAction', 8000).catch((e) => log('waitForAction', e.message));
     } else if (step === 'stability') {
       // a game action after the failed ad: tap to flip/retry must still work
-      await f.locator('#stage').click({ position: { x: 200, y: 600 } });
+      await f.locator('#stage').click({ position: { x: 200, y: 330 } });
       // the retry break may play a simulated interstitial first: close it, then the round must start
       const closeBtn = page.locator('button[aria-label="Close" i]').first();
       for (let t = 0; t < 40; t++) {
