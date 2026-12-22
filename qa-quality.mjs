@@ -104,6 +104,33 @@ if (stage === 'mute') {
   log('mute final', JSON.stringify((await qa('getState')).execution));
 }
 
+if (stage === 'scale') {
+  await qa('openItem', 'scale'); await page.waitForTimeout(3000);
+  for (let k = 0; k < 16; k++) {
+    let st = await qa('getState');
+    const id = st.activeTestId ?? st.availableItemIds.find((x) => x.startsWith('scale:'));
+    if (!id || !id.startsWith('scale')) break;
+    if (!st.activeTestId) { await qa('openItem', id); await page.waitForTimeout(2500); st = await qa('getState'); }
+    const g = await f.locator('body').evaluate(() => {
+      const c = document.querySelector('canvas').getBoundingClientRect();
+      const els = [...document.querySelectorAll('#ui h1,#ui #big,#ui p,#ui button')].filter((e) => e.offsetParent).map((e) => e.getBoundingClientRect());
+      let overlaps = 0;
+      for (let i = 0; i < els.length; i++) for (let j = i + 1; j < els.length; j++) { const a = els[i], b = els[j]; if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) overlaps++; }
+      return { w: innerWidth, h: innerHeight, cw: c.width, ch: c.height, overlaps, clipped: els.filter((r) => r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight).length };
+    });
+    const kind = id.split(':').pop();
+    let ok = kind === 'bars' ? Math.abs(g.cw - g.w) < 1 && Math.abs(g.ch - g.h) < 1 : kind === 'overlap' ? g.overlaps === 0 : kind === 'clipping' ? g.clipped === 0 : null;
+    if (kind === 'controls') { await click(); ok = await f.locator('#ui').waitFor({ state: 'hidden', timeout: 5000 }).then(() => true, () => false); await f.locator('#big').waitFor({ state: 'visible', timeout: 60000 }); }
+    await shot(id.replaceAll(':', '-'));
+    log(id, ok, JSON.stringify(g), JSON.stringify(st.buttons.map((b) => b.text)));
+    if (ok === null || st.buttons.length < 2) break;
+    await qa('pressButton', id, ok ? 0 : 1, JSON.stringify(g));
+    await page.waitForTimeout(2000);
+  }
+}
+
+if (stage === 'summary') { const r = await qa('finish'); log('complete', r.complete, 'passed', r.passed); log('pending', JSON.stringify(r.pendingTestIds)); log('issues', JSON.stringify(r.issues)); log('automation', JSON.stringify(r.automationIssues)); }
+
 log('errors', errors);
 await browser.close();
 process.exit(0);
