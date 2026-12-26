@@ -3,3 +3,5 @@ dist-portal/
 *.png
 *.zip
 covers/
+dist-web/
+.wrangler/

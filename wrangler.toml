@@ -1,0 +1,10 @@
+name = "orbit"
+compatibility_date = "2026-12-01"
+# No workers.dev address: it would show the account name. The custom domain below is the public address.
+workers_dev = false
+preview_urls = false
+routes = [{ pattern = "orbit.owaiskhan.website", custom_domain = true }]
+
+# Run "node build-web.mjs" first.
+[assets]
+directory = "dist-web"
